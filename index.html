@@ -305,6 +305,7 @@ html,body{overscroll-behavior-y:none}
 <button data-t="plan" onclick="go('plan')"><span>🗓️</span>Планы</button>
 <button data-t="set" onclick="go('set')"><span>⚙️</span>Настройки</button>
 </nav>
+<script src="supabase.js"></script>
 <script>
 const $=s=>document.querySelector(s);
 const iso=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
@@ -324,8 +325,40 @@ function cpy(id){const w=S.wish.find(x=>x.id===id);if(!w)return;try{navigator.cl
 function fixW(){}
 function seedW(){}
 function score(o){if(!o)return 0;const n=a=>Array.isArray(a)?a.length:0,k=x=>x&&typeof x==='object'?Object.keys(x).length:0;return n(o.tx)+k(o.log)+n(o.goals)+n(o.pay)+n(o.tasks)+k(o.week)+k(o.diary)+k(o.bud)+((o.habits||[]).some(h=>h.id>3)?1:0)}
-// Пока данные хранятся только на телефоне. Облако (Supabase) подключим на этапе 3.
-function initCloud(){cloudReady=true;DB=LDB;UID='local';bootDone();snapDaily();autoPay();R()}
+// ===== Вход (Supabase Auth, код из письма) =====
+const SB_URL='https://zqgrzjswrmxzyolncbiq.supabase.co',SB_KEY='sb_publishable_9HCflarMY_g6CCi8ICTdDQ__ryMXBJR';
+let SB=null;try{SB=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}})}catch(e){}
+let ACC='';try{ACC=localStorage.getItem('acc')||''}catch(e){}
+let lgT=null,lgBusy=false,outArm=false;
+function lgPd(){try{return JSON.parse(localStorage.getItem('lgPend'))||null}catch(e){return null}}
+function lgErr(t){const e=document.getElementById('lge');if(e){e.textContent=t;e.style.display=t?'block':'none'}}
+function lgNet(er){return !navigator.onLine||/fetch|network|load failed/i.test(String(er&&(er.message||er.name)||''))}
+function showLogin(){booting=true;applyLook();document.body.classList.add('boot');clearInterval(lgT);const pd=lgPd(),box='max-width:380px;margin:12vh auto 0;text-align:center';
+const head=`<div style="font-size:52px;line-height:1">🗓️</div><h1 style="margin:10px 0 4px">Планер Плюс</h1>`;
+const err=`<div id="lge" style="display:none;color:var(--bad);font-size:14px;margin-top:10px"></div>`;
+if(!pd){$('#v').innerHTML=`<div style="${box}">${head}<p class="mu" style="margin:0 0 18px">Войдите по почте. Мы пришлём код из 6 цифр, пароль не нужен.</p><div class="card"><form onsubmit="lgSend(event)" style="flex-direction:column"><input id="lgm" type="email" inputmode="email" autocomplete="email" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Ваша почта" required style="width:100%;padding:13px"><button id="lgb" class="btn" style="width:100%;padding:13px;font-size:16px">Получить код</button></form>${err}</div><p class="mu" style="font-size:12px"><a href="privacy.html" style="color:var(--mu)">Политика конфиденциальности</a></p></div>`;return}
+$('#v').innerHTML=`<div style="${box}">${head}<p class="mu" style="margin:0 0 18px">Код отправлен на <b style="color:var(--tx)">${esc(pd.e)}</b>. Откройте письмо и введите цифры. Если письма нет, проверьте папку «Спам».</p><div class="card"><form onsubmit="lgVerify(event)" style="flex-direction:column"><input id="lgc" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Код из письма" oninput="this.value=this.value.replace(/\\D/g,'')" required style="width:100%;padding:13px;font-size:22px;letter-spacing:6px;text-align:center"><button id="lgb" class="btn" style="width:100%;padding:13px;font-size:16px">Войти</button></form>${err}<div class="row" style="justify-content:space-between;margin-top:14px;font-size:14px"><button class="chip" onclick="lgBack()">Изменить почту</button><button id="lgr" class="chip" onclick="lgResend()">Отправить ещё раз</button></div></div></div>`;
+const tick=()=>{const b=document.getElementById('lgr');if(!b){clearInterval(lgT);return}const left=Math.ceil((pd.t+60000-Date.now())/1000);b.disabled=left>0;b.style.opacity=left>0?.5:1;b.textContent=left>0?'Ещё раз через '+left+' с':'Отправить ещё раз'};tick();lgT=setInterval(tick,1000)}
+async function lgAsk(email){if(!SB){lgErr('Не удалось загрузить модуль входа. Проверьте интернет и откройте приложение заново.');return false}
+const{error}=await SB.auth.signInWithOtp({email,options:{shouldCreateUser:true}});
+if(error){if(lgNet(error))lgErr('Нет интернета. Подключитесь и попробуйте ещё раз.');else if(error.status===429||/rate|security purposes/i.test(error.message))lgErr('Слишком много попыток. Подождите минуту и попробуйте снова.');else lgErr('Не получилось отправить код: '+error.message);return false}
+try{localStorage.setItem('lgPend',JSON.stringify({e:email,t:Date.now()}))}catch(e){}return true}
+async function lgSend(ev){ev.preventDefault();if(lgBusy)return;const email=(document.getElementById('lgm').value||'').trim().toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){lgErr('Проверьте адрес почты');return}
+lgBusy=true;const b=document.getElementById('lgb');b.disabled=true;b.textContent='Отправляем…';lgErr('');const ok=await lgAsk(email).catch(()=>{lgErr('Нет интернета. Подключитесь и попробуйте ещё раз.');return false});lgBusy=false;
+if(ok)showLogin();else{const x=document.getElementById('lgb');if(x){x.disabled=false;x.textContent='Получить код'}}}
+async function lgResend(){const pd=lgPd();if(!pd||lgBusy||Date.now()-pd.t<60000)return;lgBusy=true;lgErr('');const ok=await lgAsk(pd.e).catch(()=>false);lgBusy=false;if(ok){showLogin();toast('Новый код отправлен')}}
+function lgBack(){try{localStorage.removeItem('lgPend')}catch(e){}showLogin()}
+async function lgVerify(ev){ev.preventDefault();if(lgBusy)return;const pd=lgPd();if(!pd){showLogin();return}const token=(document.getElementById('lgc').value||'').replace(/\D/g,'');if(token.length<6){lgErr('Введите все цифры из письма');return}
+lgBusy=true;const b=document.getElementById('lgb');b.disabled=true;b.textContent='Проверяем…';lgErr('');
+let r;try{r=await SB.auth.verifyOtp({email:pd.e,token,type:'email'})}catch(e){r={error:e}}lgBusy=false;
+if(r.error||!r.data||!r.data.session){const er=r.error;lgErr(er&&lgNet(er)?'Нет интернета. Подключитесь и попробуйте ещё раз.':'Неверный или устаревший код. Проверьте цифры или отправьте код ещё раз.');const x=document.getElementById('lgb');if(x){x.disabled=false;x.textContent='Войти'}return}
+ACC=(r.data.user&&r.data.user.email)||pd.e;try{localStorage.setItem('acc',ACC);localStorage.removeItem('lgPend')}catch(e){}clearInterval(lgT);booting=true;initCloud();toast('Вы вошли как '+ACC)}
+async function lgOut(){const b=document.getElementById('lob');if(!outArm){outArm=true;if(b)b.textContent='Точно выйти? Нажмите ещё раз';setTimeout(()=>{outArm=false;const x=document.getElementById('lob');if(x)x.textContent='Выйти'},4000);return}
+outArm=false;ACC='';try{localStorage.removeItem('acc');localStorage.removeItem('lgPend')}catch(e){}try{if(SB)await SB.auth.signOut({scope:'local'})}catch(e){}showLogin()}
+if(SB)SB.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_OUT'&&ACC){ACC='';try{localStorage.removeItem('acc')}catch(e){}showLogin()}});
+function accCard(){return`<div class="card"><h2>Аккаунт</h2><div style="overflow:hidden;text-overflow:ellipsis;font-weight:600">${esc(ACC)}</div><div class="mu" style="font-size:12px;margin-top:2px;line-height:1.35">Вы вошли по этой почте. Данные пока хранятся на этом телефоне.</div><button id="lob" class="chip" style="width:100%;margin-top:10px;padding:10px;color:var(--bad)" onclick="lgOut()">Выйти</button></div>`}
+// Данные пока хранятся только на телефоне. Облако (Supabase) подключим на этапе 3.
+function initCloud(){if(!ACC){showLogin();return}cloudReady=true;DB=LDB;UID='local';booting=true;bootDone();snapDaily();autoPay();R()}
 const P=['#4d82ff','#2fd59a','#f4b740','#ff5d6c','#a78bfa','#38bdf8','#fb923c','#e879f9','#94a3b8'];
 const INC=['Зарплата','Подработка','Прочий доход'];
 const EXP=['Продукты','Кафе и доставка','Транспорт','Жильё','Здоровье','Одежда','Красота','Развлечения','Подписки','Долги','Прочее'];
@@ -882,7 +915,7 @@ const SETG=[['tod','☀️ Сегодня',[['Сегодня',[0,3]]]],['hab','�
 function hsub(k,on){const c=cf();c.hideSub=c.hideSub||{};if(on)delete c.hideSub[k];else{const g=grpOf(k),L=SUB[g]||[];if(L.filter(([x])=>x!==k&&!c.hideSub[x]).length===0){toast('Хотя бы одна вкладка должна остаться');R();return}c.hideSub[k]=1}save();R()}
 let sst2=0;
 function Sett(){const p=SettAll().split('<div class="card">');const G=ord().map(k=>SETG.find(g=>g[0]===k)).filter(Boolean);if(!G.some(g=>g[0]===stab))stab=G[0][0];const g=G.find(x=>x[0]===stab);if(sst2>=g[2].length)sst2=0;const sb=g[2][sst2];
-return p[0]+`<div id="stabs" onscroll="stabX=this.scrollLeft" class="row" style="flex-wrap:nowrap;overflow-x:auto;gap:8px;margin:0 0 10px;padding-bottom:4px;scrollbar-width:none">${G.map(t=>`<button class="chip${t[0]===stab?' on':''}" style="flex:none;white-space:nowrap" onclick="sst('${t[0]}')">${t[1]}</button>`).join('')}</div>${g[2].length>1?`<div class="row seg" style="gap:4px;margin:0 0 14px;flex-wrap:nowrap;background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:4px">${g[2].map((s,i)=>`<button class="${i===sst2?'on':''}" onclick="sst2=${i};R()" style="flex:1;min-width:0;border:0;border-radius:10px;padding:9px 2px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:${i===sst2?'var(--ac)':'none'};color:${i===sst2?'#fff':'var(--mu)'}">${s[0]}</button>`).join('')}</div>`:''}`+(sb[2]?`<div class="card"><div class="tx" style="gap:12px;align-items:center"><div style="flex:1;min-width:0"><div>Показывать вкладку «${sb[0]}»</div><div class="mu" style="font-size:12px;margin-top:2px;line-height:1.35">Если выключить, вкладка пропадёт. Данные не удаляются.</div></div><label class="sw"><input type="checkbox" ${(cf().hideSub||{})[sb[2]]?'':'checked'} onchange="hsub('${sb[2]}',this.checked)"><i></i></label></div></div>`:'')+sb[1].map(i=>'<div class="card">'+p[i+1]).join('')}
+return p[0]+accCard()+`<div id="stabs" onscroll="stabX=this.scrollLeft" class="row" style="flex-wrap:nowrap;overflow-x:auto;gap:8px;margin:0 0 10px;padding-bottom:4px;scrollbar-width:none">${G.map(t=>`<button class="chip${t[0]===stab?' on':''}" style="flex:none;white-space:nowrap" onclick="sst('${t[0]}')">${t[1]}</button>`).join('')}</div>${g[2].length>1?`<div class="row seg" style="gap:4px;margin:0 0 14px;flex-wrap:nowrap;background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:4px">${g[2].map((s,i)=>`<button class="${i===sst2?'on':''}" onclick="sst2=${i};R()" style="flex:1;min-width:0;border:0;border-radius:10px;padding:9px 2px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:${i===sst2?'var(--ac)':'none'};color:${i===sst2?'#fff':'var(--mu)'}">${s[0]}</button>`).join('')}</div>`:''}`+(sb[2]?`<div class="card"><div class="tx" style="gap:12px;align-items:center"><div style="flex:1;min-width:0"><div>Показывать вкладку «${sb[0]}»</div><div class="mu" style="font-size:12px;margin-top:2px;line-height:1.35">Если выключить, вкладка пропадёт. Данные не удаляются.</div></div><label class="sw"><input type="checkbox" ${(cf().hideSub||{})[sb[2]]?'':'checked'} onchange="hsub('${sb[2]}',this.checked)"><i></i></label></div></div>`:'')+sb[1].map(i=>'<div class="card">'+p[i+1]).join('')}
 function SettAll(){const c=cf();
 const sel=(k,o)=>`<select class="ss" onchange="sc('${k}',+this.value)">${o.map(([v,l])=>`<option value="${v}" ${c[k]===v?'selected':''}>${l}</option>`).join('')}</select>`;
 const sw=(on,call,dis)=>`<label class="sw"><input type="checkbox" ${on?'checked':''}${dis?' disabled':''} onchange="${call}"><i></i></label>`;
@@ -1121,7 +1154,7 @@ document.addEventListener('click',e=>{const n=document.querySelector('nav'),f=do
 setTimeout(navShow,0);
 window.addEventListener('scroll',tbSync,{passive:true});
 let lsT0=0;try{lsT0=+localStorage.getItem('lsT')||0}catch(e){}
-if(S._t&&lsT0&&S._t===lsT0&&score(S)>0){booting=false;R()}else{applyLook();document.body.classList.add('boot');$('#v').innerHTML='<div style="height:70vh;display:flex;align-items:center;justify-content:center"><div style="width:38px;height:38px;border-radius:50%;border:3px solid var(--ln);border-top-color:var(--ac);animation:spin .8s linear infinite"></div></div>';setTimeout(bootDone,4000)}
+if(!ACC){}else if(S._t&&lsT0&&S._t===lsT0&&score(S)>0){booting=false;R()}else{applyLook();document.body.classList.add('boot');$('#v').innerHTML='<div style="height:70vh;display:flex;align-items:center;justify-content:center"><div style="width:38px;height:38px;border-radius:50%;border:3px solid var(--ln);border-top-color:var(--ac);animation:spin .8s linear infinite"></div></div>';setTimeout(bootDone,4000)}
 initCloud();
 if('serviceWorker'in navigator){let rl=false;navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{r.update();document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')r.update()})}).catch(()=>{});if(navigator.serviceWorker.controller)navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!rl){rl=true;location.reload()}})}
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
