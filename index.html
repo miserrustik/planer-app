@@ -320,7 +320,7 @@ S.tasks.forEach(t=>{if(t.s===1)t.s=0});
 let sv,cloudReady=false;
 const ens=()=>{S.tx=S.tx||[];S.log=S.log||{};S.goals=S.goals||[];S.pay=S.pay||[];S.wish=S.wish||[];S.diary=S.diary||{};S.bud=S.bud||{};S.tasks=S.tasks||[];S.week=S.week||{};S.habits=S.habits||[];S.tasks.forEach(t=>{if(t.s===1)t.s=0})};
 const sy=t=>{if(/^(⚠️|📋)/.test(t))toast(t)};
-const save=()=>{S._t=Date.now();try{localStorage.setItem('ls',JSON.stringify(S));localStorage.setItem('lsT',String(S._t))}catch(e){}};
+const save=()=>{S._t=Date.now();try{localStorage.setItem('ls',JSON.stringify(S));localStorage.setItem('lsT',String(S._t));localStorage.setItem('lsD','1')}catch(e){}cqPush()};
 function cpy(id){const w=S.wish.find(x=>x.id===id);if(!w)return;try{navigator.clipboard.writeText(w.t)}catch(e){}const e=$('#sy'),p=e?e.textContent:'';sy('📋 Скопировано: '+w.t);setTimeout(()=>sy(p),2500)}
 function fixW(){}
 function seedW(){}
@@ -353,12 +353,45 @@ lgBusy=true;const b=document.getElementById('lgb');b.disabled=true;b.textContent
 let r;try{r=await SB.auth.verifyOtp({email:pd.e,token,type:'email'})}catch(e){r={error:e}}lgBusy=false;
 if(r.error||!r.data||!r.data.session){const er=r.error;lgErr(er&&lgNet(er)?'Нет интернета. Подключитесь и попробуйте ещё раз.':'Неверный или устаревший код. Проверьте цифры или отправьте код ещё раз.');const x=document.getElementById('lgb');if(x){x.disabled=false;x.textContent='Войти'}return}
 ACC=(r.data.user&&r.data.user.email)||pd.e;try{localStorage.setItem('acc',ACC);localStorage.removeItem('lgPend')}catch(e){}clearInterval(lgT);booting=true;initCloud();toast('Вы вошли как '+ACC)}
-async function lgOut(){const b=document.getElementById('lob');if(!outArm){outArm=true;if(b)b.textContent='Точно выйти? Нажмите ещё раз';setTimeout(()=>{outArm=false;const x=document.getElementById('lob');if(x)x.textContent='Выйти'},4000);return}
-outArm=false;ACC='';try{localStorage.removeItem('acc');localStorage.removeItem('lgPend')}catch(e){}try{if(SB)await SB.auth.signOut({scope:'local'})}catch(e){}showLogin()}
-if(SB)SB.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_OUT'&&ACC){ACC='';try{localStorage.removeItem('acc')}catch(e){}showLogin()}});
-function accCard(){return`<div class="card"><h2>Аккаунт</h2><div style="overflow:hidden;text-overflow:ellipsis;font-weight:600">${esc(ACC)}</div><div class="mu" style="font-size:12px;margin-top:2px;line-height:1.35">Вы вошли по этой почте. Данные пока хранятся на этом телефоне.</div><button id="lob" class="chip" style="width:100%;margin-top:10px;padding:10px;color:var(--bad)" onclick="lgOut()">Выйти</button></div>`}
-// Данные пока хранятся только на телефоне. Облако (Supabase) подключим на этапе 3.
-function initCloud(){if(!ACC){showLogin();return}cloudReady=true;DB=LDB;UID='local';booting=true;bootDone();snapDaily();autoPay();R()}
+async function lgOut(){const b=document.getElementById('lob');if(!outArm){outArm=true;if(b)b.textContent='Точно выйти? Записи сотрутся с телефона, в облаке останутся. Нажмите ещё раз';setTimeout(()=>{if(!outArm)return;outArm=false;const x=document.getElementById('lob');if(x)x.textContent='Выйти'},4000);return}
+outArm=false;if(b){b.disabled=true;b.textContent='Сохраняем…'}
+if(cDirty()){await cSync();if(cDirty()){toast('Есть неотправленные изменения, а связи с облаком нет. Подключитесь к интернету и попробуйте снова.');const x=document.getElementById('lob');if(x){x.disabled=false;x.textContent='Выйти'}return}}
+ACC='';lsR('acc');lsR('lgPend');try{if(SB)await SB.auth.signOut({scope:'local'})}catch(e){}wipeLocal();location.reload()}
+if(SB)SB.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_OUT'&&ACC){ACC='';lsR('acc');showLogin()}});
+function accCard(){return`<div class="card"><h2>Аккаунт</h2><div style="overflow:hidden;text-overflow:ellipsis;font-weight:600">${esc(ACC)}</div><div class="mu" style="font-size:12px;margin-top:2px;line-height:1.35">Записи хранятся в облаке и видны на всех устройствах, где вы вошли по этой почте.</div><div id="syst" style="font-size:13px;margin-top:6px">${syncTxt()}</div><button id="lob" class="chip" style="width:100%;margin-top:10px;padding:10px;color:var(--bad)" onclick="lgOut()">Выйти</button></div>`}
+// ===== Облако (Supabase, таблица user_data: одна строка на пользователя) =====
+// Записи всегда сначала сохраняются на телефоне (ключ 'ls'), пометка 'lsD' = «ещё не отправлено в облако».
+// 'lsU' = id пользователя, чьи записи лежат на этом телефоне. Копии за 7 дней ('pl:…') остаются только на телефоне.
+var CUID='',csBusy=false,cT=null,cFail=false;
+function lsG(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lsS(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function lsR(k){try{localStorage.removeItem(k)}catch(e){}}
+function cDirty(){return lsG('lsD')==='1'}
+function syncTxt(){return cDirty()?(cFail||!navigator.onLine?'⏳ Ждёт отправки — нет связи с облаком':'⏳ Сохраняем в облако…'):'✓ Всё сохранено в облаке'}
+function syncShow(){const el=document.getElementById('syst');if(el)el.textContent=syncTxt()}
+function cqPush(){clearTimeout(cT);syncShow();if(CUID)cT=setTimeout(cPush,2000)}
+async function cPush(){clearTimeout(cT);if(!CUID||!SB||!cDirty())return true;const t=S._t;let r;try{r=await SB.from('user_data').upsert({user_id:CUID,data:S},{onConflict:'user_id'})}catch(e){r={error:e}}
+if(r.error){cFail=true;syncShow();return false}cFail=false;if(S._t===t)lsR('lsD');syncShow();return true}
+function wipeLocal(){const ks=[];try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.startsWith('pl:'))ks.push(k)}}catch(e){}ks.concat(['ls','lsT','lsD','lsU']).forEach(lsR);CUID='';S={};ens();S.habits=[{id:1,n:'Вода 2 л'},{id:2,n:'Прогулка'},{id:3,n:'Чтение'}]}
+function cApply(c){S=c;ens();lsS('ls',JSON.stringify(S));lsS('lsT',String(S._t||0));lsR('lsD');R()}
+async function snapPut(){const d=iso(NOW()),k=Math.floor(new Date(d+'T12:00:00')/864e5)%7;await DB.doc('data/users/'+UID+'/snap'+k).set({json:JSON.stringify(S),t:Date.now(),d:d})}
+async function cSync(){if(!ACC||!SB||csBusy)return;csBusy=true;try{await cSync0()}catch(e){cFail=true}csBusy=false;syncShow()}
+async function cSync0(){let ses=null,er=null;try{const g=await SB.auth.getSession();ses=g.data&&g.data.session;er=g.error}catch(e){er=e}
+if(!ses){if(!er&&navigator.onLine){ACC='';lsR('acc');showLogin()}return}
+const uid=ses.user.id,own=lsG('lsU');
+if(own&&own!==uid){wipeLocal();R()}// на телефоне были записи другого человека
+CUID=uid;
+const q=await SB.from('user_data').select('data').eq('user_id',uid).maybeSingle();
+if(q.error){cFail=true;return}cFail=false;
+const c=q.data&&q.data.data,empty=!c||typeof c!=='object'||(!c._t&&score(c)===0);
+if(empty){lsS('lsU',uid);lsS('lsD','1');await cPush();return}// в облаке пусто — переносим записи с телефона
+if(lsG('lsU')!==uid){if(score(S)>0){try{await snapPut()}catch(e){}}lsS('lsU',uid);cApply(c);toast('Загружены записи из облака');return}// первый вход на этом устройстве — берём облако, записи телефона остаются в «Копиях за 7 дней»
+const ct=c._t||0,lt=S._t||0;
+if(ct>lt)cApply(c);else if(lt>ct){lsS('lsD','1');await cPush()}else lsR('lsD')}
+window.addEventListener('online',cSync);window.addEventListener('focus',cSync);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')cSync();else if(cDirty())cPush()});
+setInterval(()=>{if(cDirty()&&document.visibilityState==='visible')cPush()},30000);
+function initCloud(){if(!ACC){showLogin();return}cloudReady=true;DB=LDB;UID='local';booting=true;bootDone();snapDaily();autoPay();R();cSync()}
 const P=['#4d82ff','#2fd59a','#f4b740','#ff5d6c','#a78bfa','#38bdf8','#fb923c','#e879f9','#94a3b8'];
 const INC=['Зарплата','Подработка','Прочий доход'];
 const EXP=['Продукты','Кафе и доставка','Транспорт','Жильё','Здоровье','Одежда','Красота','Развлечения','Подписки','Долги','Прочее'];
