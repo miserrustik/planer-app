@@ -1,4 +1,4 @@
-const C='planer-plus-v4';
+const C='planer-plus-v5';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(['./','index.html','manifest.webmanifest','supabase.js','icon-180.png','icon-192.png','icon-512.png'].map(u=>new Request(u,{cache:'reload'})))));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 // Всегда сначала свежая версия из сети (мимо кеша браузера), без сети — сохранённая
