@@ -1,0 +1,16 @@
+# Planer Plus: «будильник» для Supabase — раз в 3 дня обращается к базе,
+# чтобы бесплатный проект не засыпал. Ключ — тот же публичный, что в index.html.
+name: Supabase keepalive
+on:
+  schedule:
+    - cron: '17 6 */3 * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        run: |
+          curl -fsS "https://zqgrzjswrmxzyolncbiq.supabase.co/rest/v1/user_data?select=user_id&limit=1" \
+            -H "apikey: sb_publishable_9HCflarMY_g6CCi8ICTdDQ__ryMXBJR" \
+            -o /dev/null -w "HTTP %{http_code}\n"
